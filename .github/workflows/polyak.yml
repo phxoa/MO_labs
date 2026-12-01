@@ -15,6 +15,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install numpy scipy matplotlib
+      - run: python -m scripts.polyak_tangent_cone
+        working-directory: lab2
       - run: python -m scripts.compare_projected_polyak
         working-directory: lab2
       - run: python -m scripts.final_comparison_lab3

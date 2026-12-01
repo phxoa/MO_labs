@@ -1,0 +1,26 @@
+name: Lab3 Polyak experiments
+on:
+  push:
+    branches: [lab3-polyak-fix]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  experiment:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install numpy scipy matplotlib
+      - run: python -m scripts.compare_projected_polyak
+        working-directory: lab2
+      - run: python -m scripts.final_comparison_lab3
+        working-directory: lab2
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lab3-polyak-results
+          path: lab2/results/

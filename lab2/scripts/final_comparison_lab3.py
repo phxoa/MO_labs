@@ -52,6 +52,7 @@ METHODS = [  # (ключ, название)
     ("bb1", "PGD + BB1"),
     ("bb2", "PGD + BB2"),
     ("armijo", "PGD + Armijo"),
+    ("polyak_safe", "PGD + safeguarded Polyak"),
 ]
 NAMES = dict(METHODS)
 
@@ -89,7 +90,7 @@ def kappa_of(oracle, alpha=0.0):
 
 
 # методы
-def run_method(oracle, key, x0, alpha=0.0, tol=TOL, max_iter=MAX_ITER):
+def run_method(oracle, key, x0, alpha=0.0, tol=TOL, max_iter=MAX_ITER, f_star=None):
     """Проекционный метод. Остановка у всех одинаковая: ||g_P(x)|| <= tol,
     g_P(x) = (x - Π_C(x - ∇F(x)/L)) * L, L - константа Липшица градиента F = f + α/2 ||w||²."""
     ev = np.linalg.eigvalsh(oracle.A)
@@ -146,6 +147,27 @@ def run_method(oracle, key, x0, alpha=0.0, tol=TOL, max_iter=MAX_ITER):
                     eta = float(s @ s) / sd if key == "bb1" else sd / float(d @ d)
             x_bb_prev, g_prev = x.copy(), g.copy()
             x_new = P_step(x - eta * g)
+        elif key == "polyak_safe":
+            # Budget-tangent Polyak proposal; monotone quadratic-model safeguard.
+            if f_star is None:
+                raise ValueError("Constrained reference objective required")
+            d = g - g.mean()
+            gg = float(d @ d)
+            raw = max(F(x) - f_star, 0.0) / gg if gg > 0 else 0.0
+            # A PGD fallback prevents numerical stagnation near the boundary.
+            e = max(eta_ref, min(raw, 1000 * eta_ref))
+            fx = F(x)
+            while e > eta_ref:
+                candidate = P_step(x - e * d)
+                delta = candidate - x
+                if F(candidate) <= fx + float(g @ delta) + float(delta @ delta)/(2*e):
+                    break
+                e = max(eta_ref, e/2)
+            if e == eta_ref:
+                x_new = x_ref
+                n_proj += 1
+            else:
+                x_new = candidate
         elif key == "armijo":
             e, fx = eta * 2.0, F(x)
             for _ in range(50):
@@ -221,7 +243,7 @@ def methods_experiment(dim, seed=SEED):
 
     runs, rows = {}, []
     for key, name in METHODS:
-        r = run_method(oracle, key, x0)
+        r = run_method(oracle, key, x0, f_star=f_star)
         runs[key] = r
         rows.append({"method": name, "kappa": kappa, "iterations": r["iterations"],
                      "projections": r["projections"], "time_ms": r["time_ms"], "pg_norm": r["pg_norm"],
@@ -246,14 +268,16 @@ def robustness_experiment():
             except Exception:
                 skipped += 1
                 continue
+            w_star, _ = reference_solution(oracle)
+            f_star = oracle.f(w_star)
             kappas.append(kappa_of(oracle))
             for key, _ in METHODS:
-                r = run_method(oracle, key, x0)
+                r = run_method(oracle, key, x0, f_star=f_star)
                 per_method[key].append(r["iterations"] if r["converged"] else np.nan)
         for key, name in METHODS:
             v = np.array(per_method[key], dtype=float)
             rows.append({"n": dim, "key": key, "method": name, "median_kappa": float(np.median(kappas)),
-                         "n_datasets": len(v), "iterations_median": float(np.nanmedian(v)),
+                         "n_datasets": len(v), "n_converged": int(np.isfinite(v).sum()), "n_skipped": skipped, "iterations_median": float(np.nanmedian(v)),
                          "iterations_min": float(np.nanmin(v)), "iterations_max": float(np.nanmax(v))})
     return rows
 

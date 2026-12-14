@@ -1,19 +1,39 @@
-# Configs
+# Конфигурации экспериментов
 
-Each YAML file is one experiment. Run it with:
+Каждый YAML-файл задаёт один запуск. Команды выполняются из каталога `lab2`:
 
-    python -m scripts.run_experiment --config configs/quadratic_gd.yaml
+```bash
+python -m scripts.run_experiment --config configs/portfolio_gd.yaml
+python -m scripts.run_experiment --config configs/portfolio_bb1.yaml
+python -m scripts.run_experiment --config configs/portfolio_regularized_gd.yaml
+python -m scripts.run_experiment --config configs/portfolio_regularized_bb1.yaml
+python -m scripts.run_experiment --config configs/portfolio_polyak.yaml
+python -m scripts.run_experiment --config configs/portfolio_nesterov.yaml
+python -m scripts.run_experiment --config configs/portfolio_backtracking.yaml
+python -m scripts.run_experiment --config configs/portfolio_regularized_polyak.yaml
+python -m scripts.run_experiment --config configs/portfolio_regularized_nesterov.yaml
+python -m scripts.run_experiment --config configs/portfolio_regularized_backtracking.yaml
 
-Sweeps are in `sweeps/` and run with:
+# Все десять запусков и графики сравнения
+python -m scripts.compare_portfolio
+```
 
-    python -m scripts.run_sweep --sweep configs/sweeps/kappa.yaml
+Поддерживаемые оракулы: `quadratic`, `logistic`, `portfolio`.
+Поддерживаемые методы: `gd`, `adaptive`, `polyak`, `nesterov`, `backtracking`.
 
-## Fields
+Основные поля:
 
-- `oracle.type` — quadratic | logistic
-- `oracle.*` — task parameters (dim, kappa, n, l2, seed)
-- `method.type` — gd | adaptive
-- `method.*` — method parameters (step, strategy, eta0, max_iter, tol)
-- `run.x0` — zeros | random
-- `seed` — global seed
-- `out_dir` — where JSON logs are written
+- `oracle.type` - тип задачи.
+- `oracle.*` - параметры задачи.
+- `method.type` - алгоритм.
+- `method.step` - постоянный шаг GD; `null` означает автоматический выбор 1/L.
+- `method.strategy` - вариант BB: `bb1` или `bb2`.
+- `method.eta0` - начальный шаг BB; `null` означает 1/L.
+- `method.initial_step`, `method.contraction`, `method.armijo` - параметры backtracking.
+- `polyak` использует известное значение `f_star` из оракула.
+- `nesterov` использует константы `L` и `mu` из оракула.
+- `method.max_iter`, `method.tol` - предел итераций и точность по норме градиента.
+- `run.x0` - начальная точка: `zeros` или `random`.
+- `run.name` - имя файла с результатами.
+- `seed` - seed для случайной начальной точки.
+- `out_dir` - каталог для JSON-результатов.

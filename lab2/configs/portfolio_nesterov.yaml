@@ -1,0 +1,18 @@
+oracle:
+  type: portfolio
+  returns: [0.08, 0.12]
+  covariance: [[0.04, 0.0594], [0.0594, 0.09]]
+  risk_return: 1.0
+  regularization: 0.00
+
+method:
+  type: nesterov
+  max_iter: 10000
+  tol: 1.0e-8
+
+run:
+  x0: zeros
+  name: portfolio_nesterov
+
+seed: 42
+out_dir: results/portfolio

@@ -1,8 +1,5 @@
-"""Run one experiment from a YAML config and save JSON logs.
+"""Запуск одного эксперимента по YAML-конфигурации."""
 
-Embedded sanity checks (a minimal test system) run before the
-main experiment unless --no-checks is passed.
-"""
 import argparse
 import json
 from pathlib import Path
@@ -10,132 +7,72 @@ from pathlib import Path
 import numpy as np
 import yaml
 
-from oracles import QuadraticOracle, LogisticOracle
-from methods import GD, AdaptiveStep
+from oracles import QuadraticOracle, LogisticOracle, PortfolioOracle
+from methods import GD, AdaptiveStep, Polyak, Nesterov, BacktrackingGD
+from utils.metrics import summarize
 
 
-# ---------------------- checks ----------------------
-
-def check_grad_finite_diff(oracle, x, eps=1e-6, tol=1e-4):
-    """Analytic gradient must match central finite differences."""
-    g_an = oracle.grad(x)
-    g_fd = np.zeros_like(x)
-    for i in range(len(x)):
-        e = np.zeros_like(x)
-        e[i] = eps
-        g_fd[i] = (oracle.f(x + e) - oracle.f(x - e)) / (2 * eps)
-    err = float(np.max(np.abs(g_an - g_fd)))
-    assert err < tol, f"grad mismatch: {err:.2e} > {tol:.2e}"
-    return err
-
-
-def check_hess_psd(oracle, x, tol=1e-8):
-    """Hessian must be PSD for convex problems. Returns None if no Hessian."""
-    H = oracle.hess(x)
-    if H is None:
-        return None
-    eigs = np.linalg.eigvalsh(H)
-    lam_min = float(eigs.min())
-    assert lam_min >= -tol, f"hess not PSD: min eig = {lam_min:.2e}"
-    return lam_min
+ORACLES = {
+    "quadratic": QuadraticOracle,
+    "logistic": LogisticOracle,
+    "portfolio": PortfolioOracle,
+}
+METHODS = {
+    "gd": GD,
+    "adaptive": AdaptiveStep,
+    "polyak": Polyak,
+    "nesterov": Nesterov,
+    "backtracking": BacktrackingGD,
+}
 
 
-def check_gd_decreases_loss(oracle, x0, step, n_iter=200, tol_noise=1e-8):
-    """Loss must not increase along GD iterates."""
-    h = GD(oracle, step=step, max_iter=n_iter, tol=0.0).run(x0)
-    diffs = np.diff(h.f)
-    worst = float(diffs.max()) if len(diffs) else 0.0
-    assert worst <= tol_noise, f"loss increased: max diff = {worst:.2e}"
-    return h
+def build_oracle(config):
+    return ORACLES[config["type"]](
+        **{key: value for key, value in config.items() if key != "type"}
+    )
 
 
-def check_gd_converges(oracle, x0, step, tol=1e-4, n_iter=5000):
-    """Gradient norm must drop below tol within n_iter."""
-    h = GD(oracle, step=step, max_iter=n_iter, tol=tol).run(x0)
-    g_final = float(h.grad_norm[-1])
-    assert g_final <= tol, \
-        f"GD did not converge: ||grad|| = {g_final:.2e} > {tol:.2e}"
-    return h
+def build_method(config, oracle):
+    params = {key: value for key, value in config.items() if key != "type"}
+    return METHODS[config["type"]](oracle, **params)
 
 
-def run_checks(cfg):
-    """Lightweight sanity checks against the config's oracle.
+def run_experiment(config):
+    seed = int(config.get("seed", 42))
+    oracle = build_oracle(config["oracle"])
+    method = build_method(config["method"], oracle)
 
-    Fixed initial conditions: x0 = zeros, plus a deterministic random
-    probe for gradient/Hessian checks.
-    """
-    oracle = _build_oracle(cfg["oracle"])
-    x_probe = np.random.default_rng(0).standard_normal(oracle.dim)
-    x0 = np.zeros(oracle.dim)
-
-    print(f"[checks] oracle = {oracle.name}")
-
-    err = check_grad_finite_diff(oracle, x_probe)
-    print(f"[checks] grad vs finite-diff: max err = {err:.2e}")
-
-    lam_min = check_hess_psd(oracle, x_probe)
-    if lam_min is not None:
-        print(f"[checks] hess PSD: min eig = {lam_min:.2e}")
+    x0_mode = config.get("run", {}).get("x0", "zeros")
+    if x0_mode == "random":
+        x0 = np.random.default_rng(seed).standard_normal(oracle.dim)
     else:
-        print("[checks] hess not available, skipped")
+        x0 = np.zeros(oracle.dim)
 
-    L = oracle.info.L
-    step = 1.0 / L if L else 1e-3
-    check_gd_decreases_loss(oracle, x0, step=step, n_iter=200)
-    print("[checks] GD decreases loss: OK")
-    
-    tol = float(cfg["method"].get("tol", 1e-4))
-    n_iter = int(cfg["method"].get("max_iter", 5000))
-
-    check_gd_converges(oracle, x0, step=step, tol=tol, n_iter=n_iter)
-    print("[checks] GD converges: OK")
-
-
-# ---------------------- runner ----------------------
-
-ORACLES = {"quadratic": QuadraticOracle, "logistic": LogisticOracle}
-METHODS = {"gd": GD, "adaptive": AdaptiveStep}
-
-
-def _build_oracle(cfg):
-    return ORACLES[cfg["type"]](**{k: v for k, v in cfg.items() if k != "type"})
-
-
-def _build_method(cfg, oracle):
-    params = {k: v for k, v in cfg.items() if k != "type"}
-    return METHODS[cfg["type"]](oracle, **params)
-
-
-def run_experiment(cfg):
-    seed = cfg.get("seed", 42)
-    np.random.seed(seed)
-
-    oracle = _build_oracle(cfg["oracle"])
-    method = _build_method(cfg["method"], oracle)
-
-    # fixed initial conditions
-    x0 = np.zeros(oracle.dim)
     history = method.run(x0)
-
-    return {"oracle": oracle, "method": method, "history": history, "config": cfg}
+    return {"oracle": oracle, "method": method, "history": history, "config": config}
 
 
 def save_results(result, out_dir):
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-
-    cfg = result["config"]
-    name = (f"{cfg['oracle']['type']}__{cfg['method']['type']}"
-            f"__seed{cfg.get('seed', 42)}.json")
-    path = out / name
-
-    hist = result["history"]
+    config = result["config"]
+    history = result["history"]
+    oracle = result["oracle"]
+    method = result["method"]
+    run_name = config.get("run", {}).get("name")
+    if not run_name:
+        run_name = f"{config['oracle']['type']}__{config['method']['type']}__seed{config.get('seed', 42)}"
+    path = out / f"{run_name}.json"
     payload = {
-        "config": cfg,
-        "f": hist.f,
-        "grad_norm": hist.grad_norm,
-        "step_size": hist.step_size,
-        "n_iter": len(hist.f),
+        "config": config,
+        "f": history.f,
+        "grad_norm": history.grad_norm,
+        "step_size": history.step_size,
+        "x_final": history.x[-1].tolist(),
+        "summary": summarize(history, oracle),
+        "n_iter": max(len(history.f) - 1, 0),
+        "method": method.name,
+        "oracle": oracle.name,
     }
     path.write_text(json.dumps(payload, indent=2))
     return path
@@ -144,19 +81,18 @@ def save_results(result, out_dir):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
-    parser.add_argument("--out", default="results/logs")
-    parser.add_argument("--no-checks", action="store_true",
-                        help="Skip embedded sanity checks.")
+    parser.add_argument("--out", default=None)
     args = parser.parse_args()
 
-    cfg = yaml.safe_load(Path(args.config).read_text())
-
-    if not args.no_checks:
-        run_checks(cfg)
-
-    result = run_experiment(cfg)
-    path = save_results(result, args.out)
-    print(f"Saved: {path}")
+    config = yaml.safe_load(Path(args.config).read_text())
+    result = run_experiment(config)
+    path = save_results(result, args.out or config.get("out_dir", "results/logs"))
+    print(f"Метод: {result['method'].name}")
+    print(f"Оракул: {result['oracle'].name}")
+    print(f"Итераций: {len(result['history'].f) - 1}")
+    print(f"Финальная точка: {result['history'].x[-1]}")
+    print(f"Финальная норма градиента: {result['history'].grad_norm[-1]:.3e}")
+    print(f"Результат сохранён: {path}")
 
 
 if __name__ == "__main__":

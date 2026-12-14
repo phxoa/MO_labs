@@ -3,7 +3,7 @@ import numpy as np
 
 
 class Timer:
-    """Context manager to measure wall-clock time."""
+    """Измерение времени выполнения блока кода."""
 
     def __init__(self):
         self.elapsed = 0.0
@@ -16,48 +16,42 @@ class Timer:
         self.elapsed = time.perf_counter() - self._t0
 
 
-def grad_norm(oracle, x: np.ndarray) -> float:
+def grad_norm(oracle, x):
     return float(np.linalg.norm(oracle.grad(x)))
 
 
-def suboptimality(oracle, x: np.ndarray) -> float | None:
-    """f(x) - f*, if f* is known."""
-    f_star = oracle.info.f_star
-    if f_star is None:
+def suboptimality(oracle, x):
+    if oracle.info.f_star is None:
         return None
-    return float(oracle.f(x) - f_star)
+    return float(oracle.f(x) - oracle.info.f_star)
 
 
-def distance_to_opt(oracle, x: np.ndarray) -> float | None:
-    x_star = oracle.info.x_star
-    if x_star is None:
+def distance_to_opt(oracle, x):
+    if oracle.info.x_star is None:
         return None
-    return float(np.linalg.norm(x - x_star))
+    return float(np.linalg.norm(x - oracle.info.x_star))
 
 
-def condition_number(oracle, x: np.ndarray) -> float | None:
-    """Local condition number from Hessian, if available."""
-    if not oracle.has_hess:
+def condition_number(oracle, x=None):
+    H = oracle.hess(np.zeros(oracle.dim) if x is None else x)
+    if H is None:
         return None
-    H = oracle.hess(x)
-    eigvals = np.linalg.eigvalsh(H)
-    if eigvals.min() <= 0:
+    eigenvalues = np.linalg.eigvalsh(H)
+    if eigenvalues.min() <= 0:
         return float("inf")
-    return float(eigvals.max() / eigvals.min())
+    return float(eigenvalues.max() / eigenvalues.min())
 
 
-def iterations_to_tol(history, tol: float = 1e-6) -> int | None:
-    """First iteration where grad_norm <= tol."""
-    for k, g in enumerate(history.grad_norm):
-        if g <= tol:
+def iterations_to_tol(history, tol=1e-6):
+    for k, value in enumerate(history.grad_norm):
+        if value <= tol:
             return k
     return None
 
 
-def summarize(history, oracle=None, tol: float = 1e-6) -> dict:
-    """Standard summary dict for logs and tables."""
+def summarize(history, oracle=None, tol=1e-6):
     out = {
-        "n_iter": len(history.f),
+        "n_iter": max(len(history.f) - 1, 0),
         "f_final": history.f[-1] if history.f else None,
         "grad_norm_final": history.grad_norm[-1] if history.grad_norm else None,
         "iters_to_tol": iterations_to_tol(history, tol),

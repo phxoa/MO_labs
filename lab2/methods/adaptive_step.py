@@ -3,76 +3,37 @@ from .base import Method
 
 
 class AdaptiveStep(Method):
-    """Обёртка над любым методом с адаптивным шагом.
+    """Градиентный спуск с шагом Барзилая-Борвейна (BB1 или BB2)."""
 
-    Стратегии:
-      'polyak'     — eta = (f(x) - f*) / ||grad||^2
-      'bb1'        — Barzilai-Borwein 1
-      'bb2'        — Barzilai-Borwein 2
-      'backtrack'  — Armijo backtracking
-    """
-
-    def __init__(self, oracle, strategy="backtrack", eta0=1.0,
-                 alpha=0.5, beta_arm=1e-4, max_iter=1000, tol=1e-8):
+    def __init__(self, oracle, strategy="bb1", eta0=None,
+                 max_iter=1000, tol=1e-8):
         super().__init__(oracle, max_iter=max_iter, tol=tol)
         self.strategy = strategy
-        self.eta0 = eta0
-        self.alpha = alpha
-        self.beta_arm = beta_arm
-        self.name = f"adaptive_step({strategy})"
-        self._eta = eta0
-        self._prev_grad = None
+        self.eta0 = 1.0 / oracle.info.L if eta0 is None else float(eta0)
+        self._eta = self.eta0
         self._prev_x = None
+        self._prev_grad = None
+        self.name = f"adaptive_step({strategy})"
 
-    def _polyak(self, x, g, f) -> float:
-        f_star = self.oracle.info.f_star
-        if f_star is None:
-            return self._eta
-        denom = # TODO
-        return max((f - f_star) / denom, 1e-12)
-
-    def _bb(self, x, g, mode: int) -> float:
-        if self._prev_grad is None:
-            return self._eta
-        s = # TODO
-        y = # TODO
-        if mode == 1:
-            denom = # TODO
-            return float(s @ s) / denom
-        denom = float(y @ y) + 1e-12
-        return float(s @ y) / denom
-
-    def _backtrack(self, x, g, direction) -> float:
-        eta = self._eta
-        fx = # TODO
-        gx = # TODO
-        for _ in range(50):
-            x_new = # TODO
-            if self.oracle.f(x_new) <= ... : # TODO
-                break
-            eta *= self.alpha
-        return eta
-
-    def _step(self, state: dict) -> dict:
+    def _step(self, state):
         x = state["x"]
         g = self.oracle.grad(x)
-        f = self.oracle.f(x)
-        direction = -g
+        step = self._eta
 
-        if self.strategy == "polyak":
-            step = self._polyak(x, g, f)
-        elif self.strategy == "bb1":
-            step = self._bb(x, g, mode=1)
-        elif self.strategy == "bb2":
-            step = self._bb(x, g, mode=2)
-        else:
-            step = self._backtrack(x, g, direction)
+        if self._prev_x is not None:
+            s = x - self._prev_x
+            y = g - self._prev_grad
+            if self.strategy == "bb1":
+                step = float(s @ s) / (float(s @ y) + 1e-12)
+            else:
+                step = float(s @ y) / (float(y @ y) + 1e-12)
+            step = max(step, 1e-12)
 
         self._prev_x = x.copy()
         self._prev_grad = g.copy()
         self._eta = step
 
-        state["x_prev"] = x
-        state["x"] = # TODO
+        state["x_prev"] = x.copy()
+        state["x"] = x - step * g
         state["step"] = step
         return state
